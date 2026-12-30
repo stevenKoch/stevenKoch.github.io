@@ -4,7 +4,7 @@ Static family movie catalog for **GitHub Pages** (HTML / CSS / JS only).
 
 **Live:** https://stevenkoch.github.io/
 
-Browse ~995 titles imported from **Koch_Plex**, filter by year / genre / format, mark physical discs you own, and keep a wishlist.
+Browse ~995 titles imported from **Koch_Plex**, filter by year / genre / format, mark physical discs you own, and keep a wishlist. The **TV Shows** tab lists the TV library A–Z and shows which seasons we have and which are missing or partial.
 
 ## Features
 
@@ -31,8 +31,10 @@ data/manual-movies.json    # Manual adds (not yet in Plex); ids like manual-<slu
 data/formats-overlay.json  # Physical ownership overlays (keyed by plex_rating_key / manual id)
 data/wishlist.json         # Committed wishlist baseline
 data/posters.json          # TMDB poster/backdrop paths keyed like formats-overlay (optional)
+data/shows.json          # Plex TV import + TMDB season comparison (from import_plex_shows.py)
 scripts/import_plex.py     # Re-import from Plex
 scripts/fetch_tmdb_posters.py  # Build data/posters.json (needs TMDB_API_KEY in env)
+scripts/import_plex_shows.py   # Import TV shows + missing/partial seasons (needs PLEX_TOKEN and TMDB_API_KEY)
 assets/fonts/              # Self-hosted Inter + Fraunces (SIL OFL)
 assets/                    # Theater background + logos
 legacy/                    # Old PHP Bootstrap sketch (archived)
@@ -90,6 +92,20 @@ Physical overlays in `data/formats-overlay.json` are **not** wiped by re-import 
 ### Getting a Plex token
 
 Sign in at [plex.tv](https://www.plex.tv), open a plex.tv XML/API page while logged in, or use Plex’s documented token methods. Prefer a short-lived local env var or a gitignored secrets file — **never** add the token to this repo.
+
+## TV shows
+
+```bash
+export PLEX_TOKEN='...'      # never commit
+export TMDB_API_KEY='...'    # never commit
+python3 scripts/import_plex_shows.py
+```
+
+Reads the Plex **TV Shows** library and, for each show, compares the seasons and episode counts on Plex with TMDB's regular seasons (Specials / season 0 are ignored, and so are upcoming TMDB seasons with 0 episodes). A season is **complete** when Plex has at least as many episodes as TMDB lists, **partial** when it has fewer, and **missing** when Plex has none. Shows are matched to TMDB only by the ids Plex already has (TMDB, TVDB, IMDB), never by a fuzzy title guess; unmatched shows still appear, listing the seasons on Plex.
+
+If Plex numbers seasons differently from TMDB (Plex has a season number TMDB doesn't), the card shows episodes owned out of TMDB's total instead of a season-by-season verdict.
+
+The site has **Movies** and **TV Shows** tabs. TV shows are sorted by name, ignoring a leading The/A/An like movies. Searching from either tab looks through both movies and TV shows.
 
 ## Posters (TMDB)
 

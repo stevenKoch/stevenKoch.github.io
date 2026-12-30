@@ -55,8 +55,8 @@
         <h1 class="search-question">Do we already own it?</h1>
         <div class="bigsearch">
           <svg class="bigsearch-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <label class="visually-hidden" for="filter-q">Search the movies we own</label>
-          <input id="filter-q" type="search" placeholder="Type a movie title…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus />
+          <label class="visually-hidden" for="filter-q">Search the movies and TV shows we own</label>
+          <input id="filter-q" type="search" placeholder="Type a movie or TV show…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus />
           <button type="button" class="bigsearch-clear" id="btn-clear-q" aria-label="Clear search" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
@@ -134,11 +134,20 @@
     </div>
   </div>
 
+  <div class="libtabs-bar">
+    <div class="libtabs" role="tablist" aria-label="Library">
+      <button type="button" class="libtab active" id="tab-movies" role="tab" data-lib="movies" aria-selected="true" aria-controls="main">Movies <span class="chip-count" id="tab-movies-count"></span></button>
+      <button type="button" class="libtab" id="tab-tv" role="tab" data-lib="tv" aria-selected="false" aria-controls="main">TV Shows <span class="chip-count" id="tab-tv-count"></span></button>
+    </div>
+  </div>
+
   <main class="library" id="main">
     <div class="results-head">
       <h2 class="results-title" id="result-count" aria-live="polite">Loading library…</h2>
       <div class="active-filters" id="active-filters"></div>
     </div>
+
+    <section id="tv-view" class="tv-view hidden" aria-label="TV shows"></section>
 
     <section id="movie-grid" class="poster-grid" aria-label="Movies"></section>
 
@@ -287,6 +296,17 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <!-- TV show detail -->
+  <div id="show-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="show-modal-title">
+    <div class="modal detail show-detail" tabindex="-1">
+      <div class="detail-hero" id="show-modal-art" aria-hidden="true"></div>
+      <button type="button" class="close-btn" id="show-modal-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="detail-body" id="show-modal-body"></div>
+    </div>
+  </div>
+
   <script src="js/app.js" defer></script>
 </body>
 </html>

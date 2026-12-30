@@ -760,6 +760,11 @@
   }
 
   function renderList() {
+    renderMovieList();
+    applyTvView();
+  }
+
+  function renderMovieList() {
     const searching = !!state.filters.q.trim();
     let list = filteredMovies();
     list = searching ? list.sort((a, b) => queryScore(b) - queryScore(a) || ownedCount(b) - ownedCount(a) || sortTitle(a.title).localeCompare(sortTitle(b.title))) : sortList(list);
@@ -1339,6 +1344,12 @@
     document.addEventListener("error", (e) => {
       const img = e.target;
       if (img.tagName !== "IMG" || !img.closest(".poster-frame, .detail-poster, .thumb")) return;
+      const showCard = img.closest("[data-show]");
+      if (showCard || img.closest("#show-backdrop")) {
+        const sh = showCard && findShow(showCard.dataset.show);
+        img.outerHTML = placeholderHtml(sh || { title: "", year: null });
+        return;
+      }
       const card = img.closest("[data-key]");
       const key = card ? card.dataset.key : state.selectedKey;
       const m = state.movies.find((x) => movieKey(x) === key);
@@ -1543,6 +1554,339 @@
     });
   }
 
+
+  /* ---------- TV shows ---------- */
+
+  const tv = {
+    shows: [],
+    meta: {},
+    lib: "movies",
+    loaded: false,
+  };
+
+  function showKey(s) {
+    return `show-${s.plex_rating_key}`;
+  }
+
+  function findShow(key) {
+    return tv.shows.find((s) => showKey(s) === key) || null;
+  }
+
+  /** "1, 2, 3, 5, 7, 8" → "1–3, 5, 7–8" */
+  function seasonRanges(nums) {
+    const list = [...new Set(nums)].sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      let j = i;
+      while (j + 1 < list.length && list[j + 1] === list[j] + 1) j++;
+      if (j - i >= 2) out.push(`${list[i]}–${list[j]}`);
+      else for (let k = i; k <= j; k++) out.push(String(list[k]));
+      i = j;
+    }
+    return out.join(", ");
+  }
+
+  function partialText(show) {
+    return show.partial_seasons
+      .map((n) => {
+        const s = show.seasons.find((x) => x.season === n);
+        return s && s.tmdb_episodes ? `${n} (${s.plex_episodes} of ${s.tmdb_episodes} episodes)` : String(n);
+      })
+      .join(", ");
+  }
+
+  /** Plain-text summary, e.g. "Seasons 1–3, 5 of 7 · missing 4, 6, 7 · partial 2 (5 of 13 episodes)". */
+  function showSummary(show) {
+    const owned = show.owned_seasons || [];
+    const label = owned.length === 1 ? "Season" : "Seasons";
+    if (!show.tmdb_matched) {
+      const sp = show.specials_owned ? ` + ${show.specials_owned} special${show.specials_owned === 1 ? "" : "s"}` : "";
+      return `${owned.length ? `${label} ${seasonRanges(owned)}` : "No seasons"}${sp} on Plex · ${show.plex_episode_count} episodes · not on TMDB, so missing seasons unknown`;
+    }
+    if (show.extra_seasons && show.extra_seasons.length) {
+      const bits = [`On Plex: ${label.toLowerCase()} ${seasonRanges(owned)}`, `${show.plex_episode_count} of ${show.tmdb_episode_count} episodes`];
+      if (show.status === "complete") bits.push("all episodes, numbered differently than TMDB");
+      else bits.push("season numbering differs from TMDB");
+      return bits.join(" · ");
+    }
+    const total = show.total_seasons;
+    let head;
+    if (!owned.length) head = `No seasons of ${total}`;
+    else if (owned.length === total && !show.partial_seasons.length) head = total === 1 ? "The only season" : `All ${total} seasons`;
+    else head = `${label} ${seasonRanges(owned)} of ${total}`;
+    const bits = [head];
+    if (show.missing_seasons.length) bits.push(`missing ${seasonRanges(show.missing_seasons)}`);
+    if (show.partial_seasons.length) bits.push(`partial ${partialText(show)}`);
+    return bits.join(" · ");
+  }
+
+  function showStatusKind(show) {
+    if (show.status === "complete") return "complete";
+    if (show.status === "unknown" || show.status === "check") return "check";
+    return "missing";
+  }
+
+  function showStatusLabel(show) {
+    if (show.status === "complete") return "Complete";
+    if (show.status === "unknown") return "Not checked";
+    if (show.status === "check") return "Check seasons";
+    if (show.missing_seasons.length && show.partial_seasons.length) return "Missing + partial";
+    if (show.missing_seasons.length) return "Missing";
+    if (show.partial_seasons.length) return "Partial";
+    return "Incomplete";
+  }
+
+  function showArtHtml(show, size = "w342") {
+    if (show.poster) return `<img src="${TMDB_IMG}${size}${show.poster}" alt="" loading="lazy" decoding="async" />`;
+    return placeholderHtml(show);
+  }
+
+  function seasonStrip(show) {
+    if (!show.tmdb_matched || (show.extra_seasons && show.extra_seasons.length)) {
+      return `<div class="season-strip">${(show.plex_seasons || [])
+        .map((s) => `<span class="season-box owned" title="Season ${s.season}: ${s.episodes} episodes on Plex">${s.season}</span>`)
+        .join("")}</div>`;
+    }
+    return `<div class="season-strip">${show.seasons
+      .map((s) => {
+        const t = s.tmdb_episodes ? `${s.plex_episodes} of ${s.tmdb_episodes} episodes` : `${s.plex_episodes} episodes`;
+        return `<span class="season-box ${s.status}" title="Season ${s.season}: ${s.status}, ${t}">${s.season}</span>`;
+      })
+      .join("")}</div>`;
+  }
+
+  function showCard(show) {
+    const kind = showStatusKind(show);
+    return `<article class="poster-card show-card" data-show="${escapeHtml(showKey(show))}" tabindex="0" role="button" aria-label="${escapeHtml(`${show.title}${show.year ? ` (${show.year})` : ""}: ${showSummary(show)}`)}">
+      <div class="poster-frame">
+        ${showArtHtml(show)}
+        <div class="poster-flags"><span class="flag show-${kind}">${escapeHtml(showStatusLabel(show))}</span></div>
+      </div>
+      <div class="poster-meta">
+        <h3 class="poster-title">${escapeHtml(show.title)}</h3>
+        <p class="poster-sub">${show.year || "—"}</p>
+        <p class="show-summary ${kind}">${escapeHtml(showSummary(show))}</p>
+        ${seasonStrip(show)}
+      </div>
+    </article>`;
+  }
+
+  function byShowName(a, b) {
+    return sortTitle(a.title).localeCompare(sortTitle(b.title), undefined, { numeric: true }) || (a.year || 0) - (b.year || 0);
+  }
+
+  function matchingShows() {
+    const q = state.filters.q.trim();
+    if (!q) return [...tv.shows].sort(byShowName);
+    return tv.shows
+      .map((s) => [s, searchScore(s, scoreCache.parsed || parseQuery(q))])
+      .filter(([, sc]) => sc > 0)
+      .sort((a, b) => b[1] - a[1] || byShowName(a[0], b[0]))
+      .map(([s]) => s);
+  }
+
+  function showRow(show) {
+    const kind = showStatusKind(show);
+    return `<article class="own-row show-row" data-show="${escapeHtml(showKey(show))}" tabindex="0" role="button" aria-label="${escapeHtml(`${show.title}: we own it`)}">
+      <div class="own-thumb">${showArtHtml(show, "w154")}</div>
+      <div class="own-main">
+        <h3 class="own-title">${escapeHtml(show.title)}${show.year ? `<span class="yr">${show.year}</span>` : ""}<span class="kind-tag">TV show</span></h3>
+        <p class="own-status">${CHECK_SVG}We own this</p>
+        <p class="show-summary ${kind}">${escapeHtml(showSummary(show))}</p>
+        ${seasonStrip(show)}
+      </div>
+    </article>`;
+  }
+
+  function showsSection(list, heading) {
+    if (!list.length) return "";
+    return `<h3 class="tv-heading">${heading} <span class="of">${fmtNum(list.length)}</span></h3><div class="answer-list tv-answers">${list.map(showRow).join("")}</div>`;
+  }
+
+  function renderTvBrowse() {
+    const root = $("#tv-view");
+    const list = [...tv.shows].sort(byShowName);
+    const complete = list.filter((s) => s.status === "complete").length;
+    const gaps = list.filter((s) => s.status === "incomplete" || s.status === "check").length;
+    $("#result-count").innerHTML = `${fmtNum(list.length)} TV shows <span class="of">· ${complete} complete · ${gaps} missing or partial seasons · A–Z</span>`;
+    $("#active-filters").innerHTML = "";
+    root.innerHTML = list.length
+      ? `<div class="poster-grid">${list.map(showCard).join("")}</div><p class="tv-legend"><span class="season-box complete">1</span> complete <span class="season-box partial">2</span> partial <span class="season-box missing">3</span> missing</p>`
+      : `<div class="empty"><h3>No TV shows loaded</h3><p>Check that <code>data/shows.json</code> is reachable.</p></div>`;
+  }
+
+  function renderTvSearch() {
+    const root = $("#tv-view");
+    const q = scoreCache.parsed || parseQuery(state.filters.q);
+    const raw = escapeHtml(q.raw);
+    const shows = matchingShows();
+    const movies = filteredMovies().sort(
+      (a, b) => queryScore(b) - queryScore(a) || ownedCount(b) - ownedCount(a) || sortTitle(a.title).localeCompare(sortTitle(b.title))
+    );
+    $("#result-count").innerHTML = `Search <span class="of">· ${fmtNum(shows.length)} TV ${shows.length === 1 ? "show" : "shows"}, ${fmtNum(movies.length)} ${movies.length === 1 ? "movie" : "movies"}</span>`;
+    $("#active-filters").innerHTML = "";
+    let html = "";
+    if (!shows.length && !movies.length) {
+      html += `<div class="verdict no" role="status"><span class="verdict-icon">${X_SVG}</span><div class="verdict-text"><h3>Not in the collection</h3><p>No movie or TV show we own matches “${raw}”.</p></div></div>`;
+    } else if (!shows.length) {
+      html += `<div class="verdict no" role="status"><span class="verdict-icon">${X_SVG}</span><div class="verdict-text"><h3>No TV show called “${raw}”</h3><p>${fmtNum(movies.length)} ${movies.length === 1 ? "movie matches" : "movies match"} below.</p></div></div>`;
+    } else {
+      const top = shows[0];
+      const label = `${escapeHtml(top.title)}${top.year ? ` (${top.year})` : ""}`;
+      html += `<div class="verdict yes" role="status"><span class="verdict-icon">${CHECK_SVG}</span><div class="verdict-text"><h3>Yes — we own ${shows.length === 1 ? label : `${fmtNum(shows.length)} TV shows matching “${raw}”`}</h3><p>${escapeHtml(showSummary(top))}${shows.length > 1 ? ` · plus ${fmtNum(shows.length - 1)} more below` : ""}</p></div></div>`;
+      html += `<div class="answer-list tv-answers">${shows.map(showRow).join("")}</div>`;
+    }
+    if (movies.length) {
+      html += `<h3 class="tv-heading">Movies <span class="of">${fmtNum(movies.length)}</span></h3><div class="answer-list tv-answers">${movies
+        .slice(0, SEARCH_PAGE)
+        .map((m) => {
+          const key = movieKey(m);
+          return `<article class="own-row" data-key="${escapeHtml(key)}" tabindex="0" role="button" aria-label="${escapeHtml(`${m.title}: we own it`)}">
+            <div class="own-thumb">${artHtml(m, "w154")}</div>
+            <div class="own-main">
+              <h3 class="own-title">${escapeHtml(m.title)}${m.year ? `<span class="yr">${m.year}</span>` : ""}<span class="kind-tag movie">Movie</span></h3>
+              <p class="own-status">${CHECK_SVG}We own this</p>
+              <div class="own-badges">${ownershipBadges(m)}</div>
+            </div>
+          </article>`;
+        })
+        .join("")}</div>`;
+    }
+    root.innerHTML = html;
+  }
+
+  /** Runs after the movie renderer; leaves the movie view alone unless TV is involved. */
+  function applyTvView() {
+    if (!tv.loaded) return;
+    const searching = !!state.filters.q.trim();
+    const tvTab = tv.lib === "tv";
+    const shows = searching ? matchingShows() : [];
+    const tvActive = tvTab || (searching && shows.length > 0);
+    $("#tv-view").classList.toggle("hidden", !tvActive || (!tvTab && !shows.length));
+    if (tvTab) {
+      $("#movie-grid").classList.add("hidden");
+      $("#movie-table-wrap").classList.add("hidden");
+      $("#btn-filters").hidden = true;
+      $("#filterbar").hidden = true;
+      if (searching) renderTvSearch();
+      else renderTvBrowse();
+      return;
+    }
+    $("#btn-filters").hidden = false;
+    if (searching && shows.length) {
+      // Movie search found nothing: don't claim "Not in the collection" when a show matches.
+      const verdict = $("#movie-grid .verdict.no h3");
+      if (verdict && !filteredMovies().length) {
+        verdict.textContent = `No movie called “${state.filters.q.trim()}”`;
+        const p = verdict.parentElement.querySelector("p");
+        if (p) p.textContent = "But we do own a TV show that matches — see below.";
+        const radarr = verdict.closest(".verdict").querySelector("a.radarr");
+        if (radarr) radarr.hidden = true;
+      }
+      $("#tv-view").innerHTML = showsSection(shows, "TV shows");
+    }
+  }
+
+  function setLibrary(lib, push = true) {
+    tv.lib = lib === "tv" ? "tv" : "movies";
+    $$(".libtab").forEach((b) => {
+      const on = b.dataset.lib === tv.lib;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    if (push) {
+      const url = new URL(location.href);
+      if (tv.lib === "tv") url.searchParams.set("view", "tv");
+      else url.searchParams.delete("view");
+      history.replaceState(null, "", url);
+    }
+    renderList();
+  }
+
+  function openShow(show) {
+    const body = $("#show-modal-body");
+    const art = $("#show-modal-art");
+    art.style.backgroundImage = show.backdrop ? `url(${TMDB_IMG}w1280${show.backdrop})` : "";
+    const rows = show.tmdb_matched && !(show.extra_seasons && show.extra_seasons.length)
+      ? show.seasons
+          .map((s) => {
+            const eps = s.status === "missing" ? `${s.tmdb_episodes} episodes` : s.tmdb_episodes ? `${s.plex_episodes} of ${s.tmdb_episodes} episodes` : `${s.plex_episodes} episodes`;
+            const word = { complete: "Complete", partial: "Partial", missing: "Missing" }[s.status] || s.status;
+            return `<li class="season-line ${s.status}"><span class="season-box ${s.status}">${s.season}</span><span class="season-name">${escapeHtml(s.name || `Season ${s.season}`)}</span><span class="season-eps">${eps}</span><span class="season-state">${word}</span></li>`;
+          })
+          .join("")
+      : (show.plex_seasons || [])
+          .map((s) => `<li class="season-line owned"><span class="season-box owned">${s.season}</span><span class="season-name">Season ${s.season}</span><span class="season-eps">${s.episodes} episodes</span><span class="season-state">On Plex</span></li>`)
+          .join("");
+    body.innerHTML = `<div class="detail-poster">${showArtHtml(show, "w342")}</div>
+      <div class="detail-main">
+        <div class="detail-head">
+          <p class="detail-collection">TV show</p>
+          <h2 id="show-modal-title" class="detail-title">${escapeHtml(show.title)}</h2>
+          <p class="detail-sub">${[show.year, (show.genres || []).join(", "), show.content_rating].filter(Boolean).map((x) => `<span>${escapeHtml(String(x))}</span>`).join("")}</p>
+        </div>
+        <p class="show-summary big ${showStatusKind(show)}">${escapeHtml(showSummary(show))}</p>
+        ${show.specials_owned ? `<p class="hint">Also ${show.specials_owned} special${show.specials_owned === 1 ? "" : "s"} on Plex (not counted as a season).</p>` : ""}
+        <h3 class="section-label">Seasons</h3>
+        <ul class="season-list">${rows}</ul>
+        ${show.summary ? `<p class="detail-summary">${escapeHtml(show.summary)}</p>` : ""}
+      </div>`;
+    const wasOpen = !$("#show-backdrop").classList.contains("hidden");
+    if (!wasOpen) openLayer("#show-backdrop");
+  }
+
+  function closeShow() {
+    if ($("#show-backdrop").classList.contains("hidden")) return;
+    closeLayer("#show-backdrop");
+  }
+
+  function bindTv() {
+    $$(".libtab").forEach((b) => b.addEventListener("click", () => setLibrary(b.dataset.lib)));
+    const onPick = (e) => {
+      if (e.target.closest("a, button")) return;
+      const card = e.target.closest("[data-show]");
+      if (card) {
+        const s = findShow(card.dataset.show);
+        if (s) openShow(s);
+        return;
+      }
+      if (tv.lib === "tv") {
+        const m = e.target.closest("[data-key]");
+        const movie = m && state.movies.find((x) => movieKey(x) === m.dataset.key);
+        if (movie) openModal(movie);
+      }
+    };
+    $("#tv-view").addEventListener("click", onPick);
+    $("#tv-view").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (!e.target.closest("[data-show], [data-key]")) return;
+      e.preventDefault();
+      onPick(e);
+    });
+    $("#show-modal-close").addEventListener("click", closeShow);
+    $("#show-backdrop").addEventListener("click", (e) => {
+      if (e.target === $("#show-backdrop")) closeShow();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeShow();
+    });
+  }
+
+  async function loadShows() {
+    try {
+      const res = await fetch("data/shows.json");
+      if (!res.ok) return;
+      const data = await res.json();
+      tv.shows = (data.shows || []).map((s) => ({ ...s, genres: s.genres || [], id: showKey(s) }));
+      tv.meta = data;
+      tv.loaded = true;
+      $("#tab-tv-count").textContent = String(tv.shows.length);
+      $("#tab-movies-count").textContent = String(state.movies.length);
+    } catch {
+      tv.loaded = false;
+    }
+  }
+
   async function init() {
     bind();
     renderSkeleton();
@@ -1550,7 +1894,10 @@
       await loadData();
       renderGenreOptions();
       renderWishlist();
-      renderList();
+      await loadShows();
+      bindTv();
+      if (new URLSearchParams(location.search).get("view") === "tv" && tv.loaded) setLibrary("tv", false);
+      else renderList();
       $("#source-name").textContent = state.meta.source || "Plex";
       const params = new URLSearchParams(location.search);
       if (params.get("q")) {
